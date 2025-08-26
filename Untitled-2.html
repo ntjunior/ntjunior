@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Dashboard Profissional Local</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root {
+  --bg-light: #f5f6fa;
+  --bg-dark: #2f3640;
+  --card-light: #fff;
+  --card-dark: #353b48;
+  --text-light: #2f3640;
+  --text-dark: #f5f6fa;
+  --primary: #4e79a7;
+}
+body {
+  font-family: "Segoe UI", Arial, sans-serif;
+  background: var(--bg-light);
+  margin: 0;
+  transition: background 0.3s, color 0.3s;
+  color: var(--text-light);
+}
+.container { width: 95%; max-width: 1200px; margin: auto; padding: 20px; }
+h1 { text-align: center; margin-bottom: 25px; color: var(--primary); font-size: 22px; }
+
+/* KPIs */
+.kpi-cards { 
+  display: grid; 
+  grid-template-columns: repeat(auto-fit, minmax(160px,1fr)); 
+  gap: 15px; 
+  margin-bottom: 25px; 
+}
+.card {
+  background: var(--card-light);
+  border-radius: 12px;
+  padding: 15px;
+  box-shadow: 0 4px 10px rgba(0,0,0,0.08);
+  text-align: center;
+  transition: transform 0.2s;
+}
+.card:hover { transform: translateY(-4px); }
+.card h2 { font-size: 14px; color: #718093; margin: 0; }
+.card p { font-size: 22px; font-weight: bold; margin: 8px 0 0; color: var(--primary); }
+
+/* Filtro */
+.filters { text-align: center; margin-bottom: 20px; }
+select { padding: 6px 10px; font-size: 14px; border-radius: 6px; border: 1px solid #dcdde1; }
+
+/* Gráficos */
+.charts { 
+  display: grid; 
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); 
+  gap: 20px; 
+  align-items: start;
+}
+canvas { 
+  background: var(--card-light); 
+  border-radius: 12px; 
+  box-shadow: 0 4px 8px rgba(0,0,0,0.08); 
+  padding: 12px; 
+  max-width: 100%; 
+  max-height: 320px; 
+}
+
+/* Botão Dark Mode */
+.toggle-dark {
+  position: fixed; top: 20px; right: 20px;
+  background: var(--primary); color: white;
+  border: none; padding: 8px 14px; border-radius: 8px;
+  cursor: pointer; font-size: 13px;
+}
+.dark-mode {
+  background: var(--bg-dark);
+  color: var(--text-dark);
+}
+.dark-mode .card, .dark-mode canvas {
+  background: var(--card-dark);
+  color: var(--text-dark);
+}
+</style>
+</head>
+<body>
+<button class="toggle-dark" onclick="toggleDarkMode()">🌙 Modo Escuro</button>
+<div class="container">
+  <h1>📊 Dashboard Operacional</h1>
+
+  <!-- Cartões KPI -->
+  <div class="kpi-cards">
+    <div class="card"><h2>PP em Rota</h2><p id="kpiRota">0</p></div>
+    <div class="card"><h2>PP Executado</h2><p id="kpiExecutado">0</p></div>
+    <div class="card"><h2>Executado Dia</h2><p id="kpiDia">0</p></div>
+    <div class="card"><h2>Executado Mês</h2><p id="kpiMes">0</p></div>
+    <div class="card"><h2>Total Geral</h2><p id="kpiTotal">0</p></div>
+  </div>
+
+  <!-- Filtro -->
+  <div class="filters">
+    <label for="tipoServico">🔍 Filtrar por Tipo de Serviço: </label>
+    <select id="tipoServico">
+      <option value="Todos">Todos</option>
+    </select>
+  </div>
+
+  <!-- Gráficos -->
+  <div class="charts">
+    <canvas id="barChart"></canvas>
+    <canvas id="pieChart"></canvas>
+  </div>
+</div>
+
+<script>
+// === LINK PUBLICADO DO GOOGLE SHEETS (CSV) ===
+const sheetUrl = "https://docs.google.com/spreadsheets/d/e/2PACX-XXXXX/pub?gid=334621177&single=true&output=csv";
+
+let chartBar, chartPie;
+let allData = [];
+
+// Paleta de cores modernas
+const modernColors = [
+  "#4e79a7", "#59a14f", "#f28e2b", "#9c755f", "#bab0ab", "#76b7b2"
+];
+
+// Carregar dados do Google Sheets (CSV)
+async function fetchData() {
+  const resp = await fetch(sheetUrl);
+  const text = await resp.text();
+  const rows = text.split("\n").map(r => r.split(","));
+  const headers = rows[0];
+  const data = rows.slice(1).map(r => ({
+    DATA: r[0],
+    TIPO: r[1],
+    "PP EM ROTA": Number(r[2]) || 0,
+    "PP EXECUTADO": Number(r[3]) || 0,
+    "EXECUTADO DIA": Number(r[4]) || 0,
+    "EXECUTADO MES": Number(r[5]) || 0,
+    "TOTAL GERAL": Number(r[6]) || 0
+  }));
+  return data;
+}
+
+// Popular dropdown
+function populateFilter(data) {
+  const tipos = [...new Set(data.map(d => d.TIPO).filter(t => t))];
+  const select = document.getElementById("tipoServico");
+  select.innerHTML = '<option value="Todos">Todos</option>';
+  tipos.forEach(t => {
+    const opt = document.createElement("option");
+    opt.value = t;
+    opt.textContent = t;
+    select.appendChild(opt);
+  });
+  select.addEventListener("change", () => updateDashboard(data));
+}
+
+// Atualizar dashboard
+function updateDashboard(data) {
+  const filtro = document.getElementById("tipoServico").value;
+  const dataFiltered = filtro === "Todos" ? data : data.filter(d => d.TIPO === filtro);
+
+  const sum = (campo) => dataFiltered.reduce((a,b) => a + Number(b[campo]||0),0);
+
+  // KPIs
+  document.getElementById("kpiRota").textContent = sum("PP EM ROTA").toLocaleString();
+  document.getElementById("kpiExecutado").textContent = sum("PP EXECUTADO").toLocaleString();
+  document.getElementById("kpiDia").textContent = sum("EXECUTADO DIA").toLocaleString();
+  document.getElementById("kpiMes").textContent = sum("EXECUTADO MES").toLocaleString();
+  document.getElementById("kpiTotal").textContent = sum("TOTAL GERAL").toLocaleString();
+
+  // Gráfico de barras
+  const labels = [...new Set(dataFiltered.map(d => d.DATA))];
+  const rotaData = labels.map(l => dataFiltered.filter(d=>d.DATA===l).reduce((a,b)=>a+Number(b["PP EM ROTA"]||0),0));
+  const execData = labels.map(l => dataFiltered.filter(d=>d.DATA===l).reduce((a,b)=>a+Number(b["PP EXECUTADO"]||0),0));
+
+  if(chartBar) chartBar.destroy();
+  chartBar = new Chart(document.getElementById('barChart'), {
+    type: 'bar',
+    data: { 
+      labels, 
+      datasets: [
+        { label: 'PP em Rota', data: rotaData, backgroundColor: modernColors[0] },
+        { label: 'PP Executado', data: execData, backgroundColor: modernColors[1] }
+      ]
+    },
+    options: { responsive:true, animation:{ duration:800 }, plugins:{ legend:{ position:'top' } } }
+  });
+
+  // Gráfico pizza
+  const tipoLabels = [...new Set(dataFiltered.map(d => d.TIPO))];
+  const tipoValues = tipoLabels.map(t => dataFiltered.filter(d=>d.TIPO===t).reduce((a,b)=>a+Number(b["EXECUTADO DIA"]||0),0));
+
+  if(chartPie) chartPie.destroy();
+  chartPie = new Chart(document.getElementById('pieChart'), {
+    type: 'pie',
+    data: { labels: tipoLabels, datasets: [{ data: tipoValues, backgroundColor: modernColors.slice(0, tipoLabels.length) }] },
+    options: { responsive:true, animation:{ duration:800 } }
+  });
+}
+
+// Dark mode
+function toggleDarkMode() {
+  document.body.classList.toggle("dark-mode");
+}
+
+// Inicialização
+(async function init() {
+  allData = await fetchData();
+  populateFilter(allData);
+  updateDashboard(allData);
+})();
+</script>
+</body>
+</html>
